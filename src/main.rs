@@ -1,0 +1,554 @@
+#![windows_subsystem = "windows"]
+
+mod login;
+mod store;
+mod theme;
+
+use eframe::egui::{
+    self, Align, Button, CentralPanel, CursorIcon, Frame, Key, Label, Layout, Margin, Modal, Panel,
+    RichText, ScrollArea, Sense, TextEdit, Ui, UiBuilder, ViewportBuilder,
+};
+use login::Login;
+use std::{process::Command, time::Duration};
+use store::{Account, Store};
+
+const ROW_HEIGHT: f32 = 46.0;
+
+fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_inner_size([600.0, 620.0])
+            .with_min_inner_size([480.0, 360.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Codex Account Switcher",
+        options,
+        Box::new(|cc| {
+            theme::apply(&cc.egui_ctx);
+            Ok(Box::new(App::new(Store::locate()?)))
+        }),
+    )
+}
+
+enum Dialog {
+    Rename { name: String, input: String },
+    Delete { name: String },
+}
+
+/// Azione richiesta dall'interfaccia, eseguita dopo averla disegnata.
+enum Action {
+    Activate(String),
+    Rename(String, String),
+    Delete(String),
+    Reload,
+    StartLogin,
+    CancelLogin,
+    OpenFolder,
+}
+
+struct App {
+    store: Store,
+    accounts: Vec<Account>,
+    status: Result<String, String>,
+    dialog: Option<Dialog>,
+    login: Option<Login>,
+    focused: bool,
+}
+
+impl App {
+    fn new(store: Store) -> Self {
+        let mut app = Self {
+            store,
+            accounts: Vec::new(),
+            status: Ok(String::new()),
+            dialog: None,
+            login: None,
+            focused: true,
+        };
+        app.status = app.reload().map(|()| String::new());
+        app
+    }
+
+    /// Archivia le credenziali correnti e rilegge l'elenco.
+    fn reload(&mut self) -> Result<(), String> {
+        let synced = self.store.sync();
+        self.accounts = self.store.list()?;
+        synced
+    }
+
+    fn run(&mut self, action: Action) {
+        let result = match action {
+            Action::Activate(name) => self.store.activate(&name).map(|()| {
+                format!("\"{name}\" è attivo. Riavvia Codex: le sessioni già aperte usano ancora l'account precedente.")
+            }),
+            Action::Rename(old, new) => self
+                .store
+                .rename(&old, &new)
+                .map(|()| "Account rinominato".to_owned()),
+            Action::Delete(name) => self
+                .store
+                .delete(&name)
+                .map(|()| format!("\"{name}\" eliminato")),
+            Action::Reload => Ok("Elenco aggiornato".to_owned()),
+            Action::StartLogin => {
+                Login::start(self.store.accounts_dir().join(".login")).map(|login| {
+                    self.login = Some(login);
+                    String::new()
+                })
+            }
+            Action::CancelLogin => {
+                self.login = None;
+                Ok("Login annullato".to_owned())
+            }
+            Action::OpenFolder => open_folder(&self.store).map(|()| String::new()),
+        };
+        self.status = result.and_then(|message| self.reload().map(|()| message));
+    }
+
+    fn poll_login(&mut self, ctx: &egui::Context) {
+        let Some(login) = &mut self.login else {
+            return;
+        };
+        match login.poll() {
+            None => ctx.request_repaint_after(Duration::from_millis(400)),
+            Some(result) => {
+                let imported = result.and_then(|auth| self.store.import(&auth));
+                self.login = None;
+                let reloaded = self.reload();
+                self.status = imported.and_then(|name| {
+                    reloaded.map(|()| format!("\"{name}\" aggiunto: cliccalo per usarlo"))
+                });
+            }
+        }
+    }
+
+    fn header(&self, ui: &mut Ui, action: &mut Option<Action>) {
+        ui.label(theme::title("Account Codex", 28.0));
+        ui.label(RichText::new("Clicca un account per usarlo in Codex").weak());
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if theme::primary_button(ui, self.login.is_none(), "Aggiungi account").clicked() {
+                *action = Some(Action::StartLogin);
+            }
+            if ui.button("Apri cartella").clicked() {
+                *action = Some(Action::OpenFolder);
+            }
+            if ui.button("Aggiorna").clicked() {
+                *action = Some(Action::Reload);
+            }
+        });
+    }
+
+    fn login_banner(&self, ui: &mut Ui, action: &mut Option<Action>) {
+        let Some(login) = &self.login else {
+            return;
+        };
+        ui.add_space(6.0);
+        theme::card(theme::TEXT, theme::SURFACE).show(ui, |ui| {
+            ui.take_available_width();
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(16.0).color(theme::TEXT));
+                ui.label(theme::title("Completa l'accesso nel browser", 14.0));
+            });
+            ui.add(
+                Label::new(
+                    "Se il browser entra da solo con l'account sbagliato, \
+                     copia il link e aprilo in una finestra anonima.",
+                )
+                .wrap(),
+            );
+            ui.horizontal(|ui| {
+                let url = login.url();
+                if ui
+                    .add_enabled(url.is_some(), Button::new("Copia link"))
+                    .clicked()
+                    && let Some(url) = url
+                {
+                    ui.ctx().copy_text(url);
+                }
+                if ui.button("Annulla").clicked() {
+                    *action = Some(Action::CancelLogin);
+                }
+            });
+        });
+    }
+
+    fn account_list(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
+        if self.accounts.is_empty() {
+            ui.add_space(40.0);
+            ui.vertical_centered(|ui| {
+                ui.label(theme::title("Nessun account salvato", 16.0));
+                ui.label(RichText::new("Usa \"Aggiungi account\" per accedere").weak());
+            });
+            return;
+        }
+        for account in &self.accounts {
+            if let Some(dialog) = account_row(ui, account, action) {
+                self.dialog = Some(dialog);
+            }
+        }
+    }
+
+    fn show_dialog(&mut self, ctx: &egui::Context, action: &mut Option<Action>) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        let mut close = false;
+        let modal = Modal::new(egui::Id::unique("dialog"))
+            .frame(theme::card(theme::LINE_HOVER, theme::SURFACE).inner_margin(20))
+            .show(ctx, |ui| {
+                ui.set_width(340.0);
+                match dialog {
+                    Dialog::Rename { name, input } => {
+                        ui.heading("Rinomina account");
+                        let edit = ui.add(TextEdit::singleline(input).desired_width(f32::INFINITY));
+                        if !edit.has_focus() && !edit.lost_focus() {
+                            edit.request_focus();
+                        }
+                        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                        ui.horizontal(|ui| {
+                            let valid = !input.trim().is_empty();
+                            let save = theme::primary_button(ui, valid, "Salva").clicked();
+                            if save || (enter && valid) {
+                                *action = Some(Action::Rename(name.clone(), input.clone()));
+                                close = true;
+                            }
+                            close |= ui.button("Annulla").clicked();
+                        });
+                    }
+                    Dialog::Delete { name } => {
+                        ui.heading("Eliminare l'account?");
+                        ui.add(
+                            Label::new(format!(
+                                "Le credenziali di \"{name}\" verranno cancellate da questo PC. \
+                             Per riusarlo dovrai rifare l'accesso."
+                            ))
+                            .wrap(),
+                        );
+                        ui.horizontal(|ui| {
+                            if theme::danger_button(ui, "Elimina").clicked() {
+                                *action = Some(Action::Delete(name.clone()));
+                                close = true;
+                            }
+                            close |= ui.button("Annulla").clicked();
+                        });
+                    }
+                }
+            });
+        if close || modal.should_close() {
+            self.dialog = None;
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+
+        // Tornando sull'app, riprende eventuali login o rinnovi fatti da Codex.
+        let focused = ctx.input(|i| i.focused);
+        if focused
+            && !self.focused
+            && self.login.is_none()
+            && let Err(error) = self.reload()
+        {
+            self.status = Err(error);
+        }
+        self.focused = focused;
+        self.poll_login(&ctx);
+
+        let mut action = None;
+        let (message, color) = match &self.status {
+            Ok(message) => (message, theme::TEXT_DIM),
+            Err(message) => (message, theme::DANGER),
+        };
+        let panel = Frame::new().fill(theme::BACKGROUND);
+        if !message.is_empty() {
+            Panel::bottom("status")
+                .frame(panel.inner_margin(Margin::symmetric(24, 14)))
+                .show(ui, |ui| {
+                    ui.add(Label::new(RichText::new(message).color(color)).wrap());
+                });
+        }
+        CentralPanel::default()
+            .frame(panel.inner_margin(Margin::same(24)))
+            .show(ui, |ui| {
+                self.header(ui, &mut action);
+                self.login_banner(ui, &mut action);
+                ui.add_space(6.0);
+                ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| self.account_list(ui, &mut action));
+            });
+        self.show_dialog(&ctx, &mut action);
+
+        if let Some(action) = action {
+            self.run(action);
+            ctx.request_repaint();
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
+    }
+}
+
+fn account_row(ui: &mut Ui, account: &Account, action: &mut Option<Action>) -> Option<Dialog> {
+    let mut dialog = None;
+    let selectable = !account.active && account.error.is_none();
+    let sense = if selectable {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let builder = UiBuilder::new().id_salt(&account.name).sense(sense);
+    let row = ui.scope_builder(builder, |ui| {
+        let hovered = selectable && ui.response().contains_pointer();
+        let (border, fill) = match (account.active, hovered) {
+            (true, _) => (theme::TEXT, theme::SURFACE),
+            (false, true) => (theme::LINE_HOVER, theme::SURFACE_HOVER),
+            (false, false) => (theme::LINE, theme::SURFACE),
+        };
+        theme::card(border, fill).show(ui, |ui| {
+            let size = egui::vec2(ui.available_width(), ROW_HEIGHT);
+            ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+                // L'account attivo verrebbe riarchiviato subito: prima va cambiato.
+                let delete = ui
+                    .add_enabled(!account.active, Button::new("Elimina"))
+                    .on_disabled_hover_text("Passa a un altro account prima di eliminarlo");
+                if delete.clicked() {
+                    dialog = Some(Dialog::Delete {
+                        name: account.name.clone(),
+                    });
+                }
+                if ui.button("Rinomina").clicked() {
+                    dialog = Some(Dialog::Rename {
+                        name: account.name.clone(),
+                        input: account.name.clone(),
+                    });
+                }
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.add(Label::new(theme::title(&account.name, 15.0)).truncate());
+                    let (text, color) = match &account.error {
+                        Some(error) => (error.clone(), theme::DANGER),
+                        None if account.active => (describe(account), theme::TEXT),
+                        None => (describe(account), theme::TEXT_DIM),
+                    };
+                    ui.add(Label::new(RichText::new(text).color(color)).truncate());
+                });
+            });
+        });
+    });
+    let mut row = row.response;
+    if account.active {
+        let bar = row.rect.with_max_x(row.rect.left() + 4.0);
+        ui.painter().rect_filled(bar, 0.0, theme::TEXT);
+    }
+    if selectable {
+        row = row.on_hover_cursor(CursorIcon::PointingHand);
+    }
+    if row.clicked() {
+        *action = Some(Action::Activate(account.name.clone()));
+    }
+    dialog
+}
+
+/// Seconda riga: stato, email se diversa dal nome, piano.
+fn describe(account: &Account) -> String {
+    let email = account.email.as_deref().filter(|e| *e != account.name);
+    let plan = account.plan.as_deref().map(|p| format!("Piano {p}"));
+    let kind = account.is_api_key.then_some("API key");
+    let parts: Vec<&str> = [
+        account.active.then_some("Attivo"),
+        email,
+        plan.as_deref(),
+        kind,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if parts.is_empty() {
+        "Account Codex".to_owned()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+fn open_folder(store: &Store) -> Result<(), String> {
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    Command::new(program)
+        .arg(store.accounts_dir())
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("Impossibile aprire la cartella: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Context, Event, PointerButton, Pos2, RawInput, Rect, Shape, vec2};
+    use std::{fs, path::PathBuf};
+
+    /// Esegue l'interfaccia senza finestra, con una `.codex` temporanea.
+    struct Harness {
+        ctx: Context,
+        app: App,
+        home: PathBuf,
+        texts: Vec<(String, Rect)>,
+        time: f64,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Harness {
+        /// Tre account: "uno" attivo, "due" e "tre" no.
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path().join(".codex");
+            let store = Store::open(home.clone()).unwrap();
+            for name in ["uno", "due", "tre"] {
+                let auth = format!(r#"{{"OPENAI_API_KEY":"{name}"}}"#);
+                fs::write(store.accounts_dir().join(format!("{name}.json")), &auth).unwrap();
+                if name == "uno" {
+                    fs::write(home.join("auth.json"), &auth).unwrap();
+                }
+            }
+            let ctx = Context::default();
+            theme::apply(&ctx);
+            let mut harness = Self {
+                ctx,
+                app: App::new(store),
+                home,
+                texts: Vec::new(),
+                time: 0.0,
+                _dir: dir,
+            };
+            harness.settle();
+            harness
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            self.time += 0.1;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 620.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let output = self.ctx.run_ui(input, |ui| self.app.show(ui));
+            self.texts.clear();
+            for shape in output.shapes {
+                collect_texts(&shape.shape, &mut self.texts);
+            }
+        }
+
+        fn settle(&mut self) {
+            for _ in 0..5 {
+                self.frame(Vec::new());
+            }
+        }
+
+        /// Preme e rilascia sull'ennesimo testo uguale a `text`.
+        fn click(&mut self, text: &str, nth: usize) {
+            let mut found = self.texts.iter().filter(|(t, _)| t == text);
+            let pos = found.nth(nth).expect(text).1.center();
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            self.frame(vec![Event::PointerMoved(pos), button(true), button(false)]);
+            self.settle();
+        }
+
+        fn key(&mut self, key: Key) {
+            let event = |pressed| Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Default::default(),
+            };
+            self.frame(vec![event(true), event(false)]);
+            self.settle();
+        }
+
+        fn shows(&self, text: &str) -> bool {
+            self.texts.iter().any(|(t, _)| t.contains(text))
+        }
+
+        fn active(&self) -> String {
+            fs::read_to_string(self.home.join("auth.json")).unwrap()
+        }
+
+        fn has_account(&self, name: &str) -> bool {
+            self.home.join(format!("accounts/{name}.json")).exists()
+        }
+    }
+
+    fn collect_texts(shape: &Shape, out: &mut Vec<(String, Rect)>) {
+        match shape {
+            Shape::Text(text) => {
+                out.push((text.galley.text().to_owned(), text.visual_bounding_rect()));
+            }
+            Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_texts(s, out)),
+            _ => {}
+        }
+    }
+
+    // Ordine delle righe: due, tre, uno.
+
+    #[test]
+    fn clicking_a_row_switches_account() {
+        let mut ui = Harness::new();
+        ui.click("tre", 0);
+        assert!(ui.active().contains("tre"));
+        assert!(ui.shows("Riavvia Codex"));
+    }
+
+    #[test]
+    fn rename_waits_for_confirmation() {
+        let mut ui = Harness::new();
+        ui.click("Rinomina", 0);
+        assert!(ui.shows("Rinomina account"), "dialogo chiuso da solo");
+        assert!(
+            ui.active().contains("uno"),
+            "il pulsante ha attivato la riga"
+        );
+
+        ui.frame(vec![Event::Text(" bis".to_owned())]);
+        ui.key(Key::Enter);
+        assert!(!ui.shows("Rinomina account"));
+        assert!(ui.has_account("due bis") && !ui.has_account("due"));
+    }
+
+    #[test]
+    fn delete_waits_for_confirmation() {
+        let mut ui = Harness::new();
+        ui.click("Elimina", 0);
+        assert!(ui.shows("Eliminare l'account?"), "dialogo chiuso da solo");
+        ui.key(Key::Escape);
+        assert!(!ui.shows("Eliminare l'account?") && ui.has_account("due"));
+
+        ui.click("Elimina", 0);
+        // L'ultimo "Elimina" è quello del dialogo, dopo i tre delle righe.
+        ui.click("Elimina", 3);
+        assert!(!ui.has_account("due"));
+    }
+
+    #[test]
+    fn active_account_cannot_be_deleted() {
+        let mut ui = Harness::new();
+        ui.click("Elimina", 2);
+        assert!(!ui.shows("Eliminare l'account?"));
+        assert!(ui.has_account("uno"));
+    }
+}
