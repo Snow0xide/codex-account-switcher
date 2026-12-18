@@ -1,8 +1,8 @@
-//! Archivio degli account: `<CODEX_HOME>/accounts/<nome>.json`.
+//! Account archive: `<CODEX_HOME>/accounts/<name>.json`.
 //!
-//! Ogni file è una copia integrale di un `auth.json` di Codex. Codex ruota i
-//! refresh token e riscrive `auth.json`, quindi la copia archiviata dell'account
-//! attivo invecchia: prima di ogni cambio va riallineata con [`Store::sync`].
+//! Each file is a full copy of a Codex `auth.json`. Codex rotates refresh tokens
+//! and rewrites `auth.json`, so the archived copy of the active account goes
+//! stale: it must be brought up to date with [`Store::sync`] before every switch.
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
@@ -18,16 +18,16 @@ const LOCK_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub type Result<T> = std::result::Result<T, String>;
 
-/// Cosa rende "lo stesso account" due file con token diversi.
+/// What makes two files with different tokens "the same account".
 #[derive(Clone, Debug, PartialEq)]
 enum Identity {
-    /// Lo stesso utente può avere più workspace: contano entrambi gli id.
+    /// One user can have several workspaces, so both ids matter.
     ChatGpt {
         account: String,
         user: String,
     },
     ApiKey(String),
-    /// Formati di credenziali che non interpretiamo: uguali solo se identici.
+    /// Credential formats we do not interpret: equal only if identical.
     Other(Value),
 }
 
@@ -42,7 +42,7 @@ struct Auth {
 impl Auth {
     fn parse(raw: Vec<u8>) -> Result<Self> {
         let json: Value =
-            serde_json::from_slice(&raw).map_err(|_| "non è un file JSON valido".to_owned())?;
+            serde_json::from_slice(&raw).map_err(|_| "is not a valid JSON file".to_owned())?;
         let text = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_owned);
 
         let tokens = &json["tokens"];
@@ -65,7 +65,7 @@ impl Auth {
         }) {
             Identity::Other(json.clone())
         } else {
-            return Err("non contiene credenziali Codex".to_owned());
+            return Err("does not contain Codex credentials".to_owned());
         };
 
         Ok(Self {
@@ -92,22 +92,22 @@ impl Auth {
     }
 }
 
-/// Legge i claim senza verificare la firma: servono solo per l'etichetta.
+/// Reads the claims without checking the signature: they are only used as labels.
 fn jwt_claims(token: &str) -> Option<Value> {
     let payload = token.split('.').nth(1)?.trim_end_matches('=');
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()
 }
 
-/// Una riga dell'elenco.
+/// One row of the list.
 #[derive(Debug)]
 pub struct Account {
-    /// Nome del file senza estensione, usato anche come identificativo.
+    /// File name without the extension, also used as the identifier.
     pub name: String,
     pub email: Option<String>,
     pub plan: Option<String>,
     pub is_api_key: bool,
     pub active: bool,
-    /// Perché il file non è utilizzabile, se non lo è.
+    /// Why the file cannot be used, if it cannot.
     pub error: Option<String>,
 }
 
@@ -116,12 +116,12 @@ pub struct Store {
 }
 
 impl Store {
-    /// Rispetta `CODEX_HOME` come fa Codex, altrimenti usa `~/.codex`.
+    /// Honours `CODEX_HOME` like Codex does, otherwise uses `~/.codex`.
     pub fn locate() -> Result<Self> {
         let home = match std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()) {
             Some(dir) => PathBuf::from(dir),
             None => std::env::home_dir()
-                .ok_or("Cartella utente non trovata")?
+                .ok_or("User folder not found")?
                 .join(".codex"),
         };
         Self::open(home)
@@ -130,7 +130,7 @@ impl Store {
     pub fn open(home: PathBuf) -> Result<Self> {
         let store = Self { home };
         fs::create_dir_all(store.accounts_dir())
-            .map_err(|e| format!("Impossibile creare {}: {e}", store.accounts_dir().display()))?;
+            .map_err(|e| format!("Could not create {}: {e}", store.accounts_dir().display()))?;
         Ok(store)
     }
 
@@ -143,11 +143,11 @@ impl Store {
     }
 
     fn account_path(&self, name: &str) -> PathBuf {
-        // Niente `with_extension`: i nomi contengono punti (le email).
+        // Not `with_extension`: names contain dots (emails).
         self.accounts_dir().join(format!("{name}.json"))
     }
 
-    /// Stesso lock che Codex prende per ogni lettura-modifica-scrittura di `auth.json`.
+    /// The same lock Codex takes for every read-modify-write of `auth.json`.
     fn lock(&self) -> Result<File> {
         let path = self.home.join("auth.lock");
         let file = OpenOptions::new()
@@ -165,7 +165,7 @@ impl Store {
                     thread::sleep(Duration::from_millis(50));
                 }
                 Err(TryLockError::WouldBlock) => {
-                    return Err("Codex sta aggiornando le credenziali, riprova".to_owned());
+                    return Err("Codex is updating its credentials, try again".to_owned());
                 }
                 Err(TryLockError::Error(e)) => return Err(format!("{}: {e}", path.display())),
             }
@@ -210,7 +210,7 @@ impl Store {
     }
 
     pub fn list(&self) -> Result<Vec<Account>> {
-        // Un `auth.json` illeggibile è segnalato da `sync`; l'elenco resta utile.
+        // An unreadable `auth.json` is reported by `sync`; the list is still useful.
         let active = self.active().ok().flatten().map(|a| a.identity);
         Ok(self
             .files()?
@@ -236,7 +236,7 @@ impl Store {
             .collect())
     }
 
-    /// Copia `auth.json` nell'archivio, aggiungendo l'account se è nuovo.
+    /// Copies `auth.json` into the archive, adding the account if it is new.
     pub fn sync(&self) -> Result<()> {
         let _lock = self.lock()?;
         self.sync_locked()
@@ -247,7 +247,7 @@ impl Store {
             return Ok(());
         };
         let name = match self.find(&active.identity)? {
-            // Formato RFC 3339 in UTC: l'ordine alfabetico è quello temporale.
+            // RFC 3339 in UTC: alphabetical order is chronological order.
             Some((_, saved))
                 if saved.raw == active.raw || saved.last_refresh > active.last_refresh =>
             {
@@ -259,7 +259,7 @@ impl Store {
         write_atomic(&self.account_path(&name), &active.raw)
     }
 
-    /// Imposta l'account come `auth.json`, salvando prima quello uscente.
+    /// Makes the account the current `auth.json`, saving the outgoing one first.
     pub fn activate(&self, name: &str) -> Result<()> {
         let _lock = self.lock()?;
         self.sync_locked()?;
@@ -267,7 +267,7 @@ impl Store {
         write_atomic(&self.auth_path(), &auth.raw)
     }
 
-    /// Archivia un `auth.json` prodotto da un nuovo login e ne restituisce il nome.
+    /// Archives an `auth.json` produced by a new login and returns its name.
     pub fn import(&self, path: &Path) -> Result<String> {
         let auth = Auth::read(path)?;
         let _lock = self.lock()?;
@@ -276,7 +276,7 @@ impl Store {
             None => self.free_name(&auth.default_name()),
         };
         write_atomic(&self.account_path(&name), &auth.raw)?;
-        // Nuovo login dell'account già attivo: anche Codex deve usare i token nuovi.
+        // New login for the account already active: Codex must use the new tokens too.
         if self
             .active()
             .is_ok_and(|a| a.is_some_and(|a| a.identity == auth.identity))
@@ -289,18 +289,18 @@ impl Store {
     pub fn rename(&self, old: &str, new: &str) -> Result<()> {
         let new = sanitize(new);
         if new.is_empty() {
-            return Err("Il nome non può essere vuoto".to_owned());
+            return Err("The name cannot be empty".to_owned());
         }
         let target = self.account_path(&new);
-        // `fs::rename` sovrascrive; cambiare solo maiuscole/minuscole è lecito.
+        // `fs::rename` overwrites; changing only the letter case is allowed.
         if new.to_lowercase() != old.to_lowercase() && target.exists() {
-            return Err(format!("Esiste già un account chiamato \"{new}\""));
+            return Err(format!("An account named \"{new}\" already exists"));
         }
-        fs::rename(self.account_path(old), target).map_err(|e| format!("Rinomina fallita: {e}"))
+        fs::rename(self.account_path(old), target).map_err(|e| format!("Rename failed: {e}"))
     }
 
     pub fn delete(&self, name: &str) -> Result<()> {
-        fs::remove_file(self.account_path(name)).map_err(|e| format!("Eliminazione fallita: {e}"))
+        fs::remove_file(self.account_path(name)).map_err(|e| format!("Delete failed: {e}"))
     }
 
     fn free_name(&self, base: &str) -> String {
@@ -310,11 +310,11 @@ impl Store {
                 n => format!("{base} ({n})"),
             })
             .find(|name| !self.account_path(name).exists())
-            .expect("la sequenza dei nomi è infinita")
+            .expect("the sequence of names is infinite")
     }
 }
 
-/// Rende il testo utilizzabile come nome di file su Windows.
+/// Makes the text usable as a file name on Windows.
 fn sanitize(name: &str) -> String {
     name.trim()
         .chars()
@@ -328,7 +328,7 @@ fn sanitize(name: &str) -> String {
         .to_owned()
 }
 
-/// File temporaneo e rename, così nessuno legge mai un file scritto a metà.
+/// Temporary file and rename, so nobody ever reads a half-written file.
 fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
@@ -347,7 +347,7 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     };
     write().map_err(|e| {
         let _ = fs::remove_file(&tmp);
-        format!("Scrittura di {} fallita: {e}", path.display())
+        format!("Could not write {}: {e}", path.display())
     })
 }
 
@@ -362,7 +362,7 @@ mod tests {
         (dir, store)
     }
 
-    /// `refresh` distingue versioni successive dei token dello stesso account.
+    /// `refresh` tells apart successive token versions of the same account.
     fn chatgpt(user: &str, account: &str, refresh: u32) -> Vec<u8> {
         let claims = json!({
             "email": format!("{user}@example.com"),
@@ -381,7 +381,7 @@ mod tests {
                 "account_id": account,
             },
             "last_refresh": format!("2026-01-01T00:00:{refresh:02}Z"),
-            "campo_futuro": "da conservare",
+            "future_field": "must be kept",
         })
         .to_string()
         .into_bytes()
@@ -412,7 +412,7 @@ mod tests {
         fs::write(store.account_path("bruno"), chatgpt("bruno", "w2", 1)).unwrap();
 
         store.activate("anna").unwrap();
-        // Codex rinnova i token mentre "anna" è attivo.
+        // Codex refreshes the tokens while "anna" is active.
         fs::write(store.auth_path(), chatgpt("anna", "w1", 2)).unwrap();
 
         store.activate("bruno").unwrap();
@@ -462,7 +462,7 @@ mod tests {
         );
         assert_eq!(names(&store).len(), 1);
 
-        // Un altro account invece non deve toccare quello attivo.
+        // A different account must not touch the active one.
         fs::write(&login, chatgpt("bruno", "w2", 1)).unwrap();
         store.import(&login).unwrap();
         assert_eq!(
@@ -489,16 +489,16 @@ mod tests {
         let (_dir, store) = store();
         let current = chatgpt("anna", "w1", 1);
         fs::write(store.auth_path(), &current).unwrap();
-        fs::write(store.account_path("rotto"), "{").unwrap();
-        fs::write(store.account_path("vuoto"), r#"{"OPENAI_API_KEY":null}"#).unwrap();
-        for name in ["rotto", "vuoto", "inesistente"] {
+        fs::write(store.account_path("broken"), "{").unwrap();
+        fs::write(store.account_path("empty"), r#"{"OPENAI_API_KEY":null}"#).unwrap();
+        for name in ["broken", "empty", "missing"] {
             assert!(store.activate(name).is_err(), "{name}");
         }
         assert_eq!(fs::read(store.auth_path()).unwrap(), current);
         let list = store.list().unwrap();
         assert_eq!(list.iter().filter(|a| a.error.is_some()).count(), 2);
 
-        // E un `auth.json` illeggibile non viene sovrascritto.
+        // And an unreadable `auth.json` is not overwritten.
         fs::write(store.auth_path(), "{").unwrap();
         assert!(store.activate("anna@example.com").is_err());
         assert_eq!(fs::read(store.auth_path()).unwrap(), b"{");
@@ -523,8 +523,8 @@ mod tests {
         assert!(store.rename("a", "B").is_err());
         assert!(store.rename("a", "  ").is_err());
         store.rename("a", "A").unwrap();
-        store.rename("A", r"..\lavoro/casa").unwrap();
-        assert!(store.account_path(".._lavoro_casa").exists());
+        store.rename("A", r"..\work/home").unwrap();
+        assert!(store.account_path(".._work_home").exists());
         store.delete("b").unwrap();
         assert_eq!(names(&store).len(), 1);
     }

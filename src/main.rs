@@ -36,7 +36,7 @@ enum Dialog {
     Delete { name: String },
 }
 
-/// Azione richiesta dall'interfaccia, eseguita dopo averla disegnata.
+/// Action requested by the interface, run after it has been drawn.
 enum Action {
     Activate(String),
     Rename(String, String),
@@ -70,7 +70,7 @@ impl App {
         app
     }
 
-    /// Archivia le credenziali correnti e rilegge l'elenco.
+    /// Archives the current credentials and reloads the list.
     fn reload(&mut self) -> Result<(), String> {
         let synced = self.store.sync();
         self.accounts = self.store.list()?;
@@ -80,17 +80,17 @@ impl App {
     fn run(&mut self, action: Action) {
         let result = match action {
             Action::Activate(name) => self.store.activate(&name).map(|()| {
-                format!("\"{name}\" è attivo. Riavvia Codex: le sessioni già aperte usano ancora l'account precedente.")
+                format!("\"{name}\" is active. Restart Codex: sessions that are already open still use the previous account.")
             }),
             Action::Rename(old, new) => self
                 .store
                 .rename(&old, &new)
-                .map(|()| "Account rinominato".to_owned()),
+                .map(|()| "Account renamed".to_owned()),
             Action::Delete(name) => self
                 .store
                 .delete(&name)
-                .map(|()| format!("\"{name}\" eliminato")),
-            Action::Reload => Ok("Elenco aggiornato".to_owned()),
+                .map(|()| format!("\"{name}\" deleted")),
+            Action::Reload => Ok("List refreshed".to_owned()),
             Action::StartLogin => {
                 Login::start(self.store.accounts_dir().join(".login")).map(|login| {
                     self.login = Some(login);
@@ -99,7 +99,7 @@ impl App {
             }
             Action::CancelLogin => {
                 self.login = None;
-                Ok("Login annullato".to_owned())
+                Ok("Login cancelled".to_owned())
             }
             Action::OpenFolder => open_folder(&self.store).map(|()| String::new()),
         };
@@ -117,24 +117,24 @@ impl App {
                 self.login = None;
                 let reloaded = self.reload();
                 self.status = imported.and_then(|name| {
-                    reloaded.map(|()| format!("\"{name}\" aggiunto: cliccalo per usarlo"))
+                    reloaded.map(|()| format!("\"{name}\" added: click it to use it"))
                 });
             }
         }
     }
 
     fn header(&self, ui: &mut Ui, action: &mut Option<Action>) {
-        ui.label(theme::title("Account Codex", 28.0));
-        ui.label(RichText::new("Clicca un account per usarlo in Codex").weak());
+        ui.label(theme::title("Codex accounts", 28.0));
+        ui.label(RichText::new("Click an account to use it in Codex").weak());
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if theme::primary_button(ui, self.login.is_none(), "Aggiungi account").clicked() {
+            if theme::primary_button(ui, self.login.is_none(), "Add account").clicked() {
                 *action = Some(Action::StartLogin);
             }
-            if ui.button("Apri cartella").clicked() {
+            if ui.button("Open folder").clicked() {
                 *action = Some(Action::OpenFolder);
             }
-            if ui.button("Aggiorna").clicked() {
+            if ui.button("Refresh").clicked() {
                 *action = Some(Action::Reload);
             }
         });
@@ -149,25 +149,25 @@ impl App {
             ui.take_available_width();
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(16.0).color(theme::TEXT));
-                ui.label(theme::title("Completa l'accesso nel browser", 14.0));
+                ui.label(theme::title("Complete the login in your browser", 14.0));
             });
             ui.add(
                 Label::new(
-                    "Se il browser entra da solo con l'account sbagliato, \
-                     copia il link e aprilo in una finestra anonima.",
+                    "If the browser signs in to the wrong account by itself, \
+                     copy the link and open it in a private window.",
                 )
                 .wrap(),
             );
             ui.horizontal(|ui| {
                 let url = login.url();
                 if ui
-                    .add_enabled(url.is_some(), Button::new("Copia link"))
+                    .add_enabled(url.is_some(), Button::new("Copy link"))
                     .clicked()
                     && let Some(url) = url
                 {
                     ui.ctx().copy_text(url);
                 }
-                if ui.button("Annulla").clicked() {
+                if ui.button("Cancel").clicked() {
                     *action = Some(Action::CancelLogin);
                 }
             });
@@ -178,8 +178,8 @@ impl App {
         if self.accounts.is_empty() {
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
-                ui.label(theme::title("Nessun account salvato", 16.0));
-                ui.label(RichText::new("Usa \"Aggiungi account\" per accedere").weak());
+                ui.label(theme::title("No saved accounts", 16.0));
+                ui.label(RichText::new("Use \"Add account\" to sign in").weak());
             });
             return;
         }
@@ -201,7 +201,7 @@ impl App {
                 ui.set_width(340.0);
                 match dialog {
                     Dialog::Rename { name, input } => {
-                        ui.heading("Rinomina account");
+                        ui.heading("Rename account");
                         let edit = ui.add(TextEdit::singleline(input).desired_width(f32::INFINITY));
                         if !edit.has_focus() && !edit.lost_focus() {
                             edit.request_focus();
@@ -209,29 +209,29 @@ impl App {
                         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                         ui.horizontal(|ui| {
                             let valid = !input.trim().is_empty();
-                            let save = theme::primary_button(ui, valid, "Salva").clicked();
+                            let save = theme::primary_button(ui, valid, "Save").clicked();
                             if save || (enter && valid) {
                                 *action = Some(Action::Rename(name.clone(), input.clone()));
                                 close = true;
                             }
-                            close |= ui.button("Annulla").clicked();
+                            close |= ui.button("Cancel").clicked();
                         });
                     }
                     Dialog::Delete { name } => {
-                        ui.heading("Eliminare l'account?");
+                        ui.heading("Delete account?");
                         ui.add(
                             Label::new(format!(
-                                "Le credenziali di \"{name}\" verranno cancellate da questo PC. \
-                             Per riusarlo dovrai rifare l'accesso."
+                                "The credentials for \"{name}\" will be deleted from this computer. \
+                                 To use it again you will have to sign in."
                             ))
                             .wrap(),
                         );
                         ui.horizontal(|ui| {
-                            if theme::danger_button(ui, "Elimina").clicked() {
+                            if theme::danger_button(ui, "Delete").clicked() {
                                 *action = Some(Action::Delete(name.clone()));
                                 close = true;
                             }
-                            close |= ui.button("Annulla").clicked();
+                            close |= ui.button("Cancel").clicked();
                         });
                     }
                 }
@@ -244,7 +244,7 @@ impl App {
     fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
 
-        // Tornando sull'app, riprende eventuali login o rinnovi fatti da Codex.
+        // When the app regains focus, pick up logins or token refreshes made by Codex.
         let focused = ctx.input(|i| i.focused);
         if focused
             && !self.focused
@@ -313,16 +313,16 @@ fn account_row(ui: &mut Ui, account: &Account, action: &mut Option<Action>) -> O
         theme::card(border, fill).show(ui, |ui| {
             let size = egui::vec2(ui.available_width(), ROW_HEIGHT);
             ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
-                // L'account attivo verrebbe riarchiviato subito: prima va cambiato.
+                // The active account would be archived again at once: switch away first.
                 let delete = ui
-                    .add_enabled(!account.active, Button::new("Elimina"))
-                    .on_disabled_hover_text("Passa a un altro account prima di eliminarlo");
+                    .add_enabled(!account.active, Button::new("Delete"))
+                    .on_disabled_hover_text("Switch to another account before deleting this one");
                 if delete.clicked() {
                     dialog = Some(Dialog::Delete {
                         name: account.name.clone(),
                     });
                 }
-                if ui.button("Rinomina").clicked() {
+                if ui.button("Rename").clicked() {
                     dialog = Some(Dialog::Rename {
                         name: account.name.clone(),
                         input: account.name.clone(),
@@ -355,13 +355,13 @@ fn account_row(ui: &mut Ui, account: &Account, action: &mut Option<Action>) -> O
     dialog
 }
 
-/// Seconda riga: stato, email se diversa dal nome, piano.
+/// Second line: state, email if it differs from the name, plan.
 fn describe(account: &Account) -> String {
     let email = account.email.as_deref().filter(|e| *e != account.name);
-    let plan = account.plan.as_deref().map(|p| format!("Piano {p}"));
+    let plan = account.plan.as_deref().map(|p| format!("{p} plan"));
     let kind = account.is_api_key.then_some("API key");
     let parts: Vec<&str> = [
-        account.active.then_some("Attivo"),
+        account.active.then_some("Active"),
         email,
         plan.as_deref(),
         kind,
@@ -370,7 +370,7 @@ fn describe(account: &Account) -> String {
     .flatten()
     .collect();
     if parts.is_empty() {
-        "Account Codex".to_owned()
+        "Codex account".to_owned()
     } else {
         parts.join(" · ")
     }
@@ -388,7 +388,7 @@ fn open_folder(store: &Store) -> Result<(), String> {
         .arg(store.accounts_dir())
         .spawn()
         .map(drop)
-        .map_err(|e| format!("Impossibile aprire la cartella: {e}"))
+        .map_err(|e| format!("Could not open the folder: {e}"))
 }
 
 #[cfg(test)]
@@ -397,7 +397,7 @@ mod tests {
     use eframe::egui::{Context, Event, PointerButton, Pos2, RawInput, Rect, Shape, vec2};
     use std::{fs, path::PathBuf};
 
-    /// Esegue l'interfaccia senza finestra, con una `.codex` temporanea.
+    /// Runs the interface without a window, on a temporary `.codex`.
     struct Harness {
         ctx: Context,
         app: App,
@@ -408,15 +408,15 @@ mod tests {
     }
 
     impl Harness {
-        /// Tre account: "uno" attivo, "due" e "tre" no.
+        /// Three accounts: "gamma" is active, "alpha" and "beta" are not.
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let home = dir.path().join(".codex");
             let store = Store::open(home.clone()).unwrap();
-            for name in ["uno", "due", "tre"] {
+            for name in ["alpha", "beta", "gamma"] {
                 let auth = format!(r#"{{"OPENAI_API_KEY":"{name}"}}"#);
                 fs::write(store.accounts_dir().join(format!("{name}.json")), &auth).unwrap();
-                if name == "uno" {
+                if name == "gamma" {
                     fs::write(home.join("auth.json"), &auth).unwrap();
                 }
             }
@@ -455,7 +455,7 @@ mod tests {
             }
         }
 
-        /// Preme e rilascia sull'ennesimo testo uguale a `text`.
+        /// Presses and releases on the nth text equal to `text`.
         fn click(&mut self, text: &str, nth: usize) {
             let mut found = self.texts.iter().filter(|(t, _)| t == text);
             let pos = found.nth(nth).expect(text).1.center();
@@ -504,51 +504,51 @@ mod tests {
         }
     }
 
-    // Ordine delle righe: due, tre, uno.
+    // Row order: alpha, beta, gamma.
 
     #[test]
     fn clicking_a_row_switches_account() {
         let mut ui = Harness::new();
-        ui.click("tre", 0);
-        assert!(ui.active().contains("tre"));
-        assert!(ui.shows("Riavvia Codex"));
+        ui.click("beta", 0);
+        assert!(ui.active().contains("beta"));
+        assert!(ui.shows("Restart Codex"));
     }
 
     #[test]
     fn rename_waits_for_confirmation() {
         let mut ui = Harness::new();
-        ui.click("Rinomina", 0);
-        assert!(ui.shows("Rinomina account"), "dialogo chiuso da solo");
+        ui.click("Rename", 0);
+        assert!(ui.shows("Rename account"), "the dialog closed by itself");
         assert!(
-            ui.active().contains("uno"),
-            "il pulsante ha attivato la riga"
+            ui.active().contains("gamma"),
+            "the button activated the row"
         );
 
-        ui.frame(vec![Event::Text(" bis".to_owned())]);
+        ui.frame(vec![Event::Text(" renamed".to_owned())]);
         ui.key(Key::Enter);
-        assert!(!ui.shows("Rinomina account"));
-        assert!(ui.has_account("due bis") && !ui.has_account("due"));
+        assert!(!ui.shows("Rename account"));
+        assert!(ui.has_account("alpha renamed") && !ui.has_account("alpha"));
     }
 
     #[test]
     fn delete_waits_for_confirmation() {
         let mut ui = Harness::new();
-        ui.click("Elimina", 0);
-        assert!(ui.shows("Eliminare l'account?"), "dialogo chiuso da solo");
+        ui.click("Delete", 0);
+        assert!(ui.shows("Delete account?"), "the dialog closed by itself");
         ui.key(Key::Escape);
-        assert!(!ui.shows("Eliminare l'account?") && ui.has_account("due"));
+        assert!(!ui.shows("Delete account?") && ui.has_account("alpha"));
 
-        ui.click("Elimina", 0);
-        // L'ultimo "Elimina" è quello del dialogo, dopo i tre delle righe.
-        ui.click("Elimina", 3);
-        assert!(!ui.has_account("due"));
+        ui.click("Delete", 0);
+        // The last "Delete" is the one in the dialog, after the three in the rows.
+        ui.click("Delete", 3);
+        assert!(!ui.has_account("alpha"));
     }
 
     #[test]
     fn active_account_cannot_be_deleted() {
         let mut ui = Harness::new();
-        ui.click("Elimina", 2);
-        assert!(!ui.shows("Eliminare l'account?"));
-        assert!(ui.has_account("uno"));
+        ui.click("Delete", 2);
+        assert!(!ui.shows("Delete account?"));
+        assert!(ui.has_account("gamma"));
     }
 }

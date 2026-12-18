@@ -1,122 +1,124 @@
 # Codex Account Switcher
 
-App desktop in Rust per usare più account con [Codex CLI](https://github.com/openai/codex) e passare dall'uno all'altro con un clic, senza rifare ogni volta il login.
+**English** | [Italiano](README-it.md)
 
-![Elenco degli account](docs/screenshot.png)
+A desktop app written in Rust for using several accounts with [Codex CLI](https://github.com/openai/codex) and switching between them with one click, without signing in again each time.
 
-Codex conserva un solo login alla volta, nel file `auth.json` della cartella `.codex`. Questa app tiene una copia di ogni login in `.codex/accounts` e, quando scegli un account, la mette al posto di `auth.json`.
+![Account list](docs/screenshot.png)
 
-> Progetto non ufficiale, non affiliato a OpenAI.
+Codex keeps one login at a time, in the `auth.json` file of the `.codex` folder. This app keeps a copy of each login in `.codex/accounts` and, when you pick an account, puts that copy in place of `auth.json`.
 
-## Funzioni
+> Unofficial project, not affiliated with OpenAI.
 
-- Elenco degli account salvati, con email, piano e indicazione di quello attivo
-- Cambio di account con un clic
-- Aggiunta di un account tramite `codex login`, senza scollegare quello in uso
-- Salvataggio automatico dell'account con cui sei già collegato
-- Rinomina ed eliminazione
-- Supporto per login ChatGPT e API key
+## Features
 
-## Requisiti
+- List of saved accounts, with email, plan and which one is active
+- One-click account switching
+- Adds accounts through `codex login` without signing out the current one
+- Automatically saves the account you are already signed in to
+- Rename and delete
+- Works with ChatGPT logins and API keys
 
-- Windows 10 o 11. Il codice prevede anche macOS e Linux, ma lì non è stato provato.
-- [Codex CLI](https://github.com/openai/codex) nel `PATH`, necessario solo per aggiungere account
-- [Rust](https://rustup.rs) 1.96 o successivo, necessario solo per compilare
+## Requirements
 
-## Installazione
+- Windows 10 or 11. The code also covers macOS and Linux, but it has not been tested there.
+- [Codex CLI](https://github.com/openai/codex) in your `PATH`, needed only to add accounts
+- [Rust](https://rustup.rs) 1.96 or later, needed only to build
+
+## Installation
 
 ```sh
-git clone <URL-del-repository>
+git clone https://github.com/Snow0xide/codex-account-switcher.git
 cd codex-account-switcher
 cargo build --release
 ```
 
-L'eseguibile è `target/release/codex-account-switcher.exe`. È un file unico: puoi spostarlo dove vuoi e creare un collegamento sul desktop.
+The executable is `target/release/codex-account-switcher.exe`. It is a single file: you can move it anywhere and create a desktop shortcut to it.
 
-## Uso
+## Usage
 
-### Primo avvio
+### First launch
 
-Se sei già collegato a Codex, l'account compare subito nell'elenco come **Attivo**.
+If you are already signed in to Codex, that account appears in the list right away as **Active**.
 
-### Aggiungere un account
+### Adding an account
 
-1. Premi **Aggiungi account**: si apre il browser con la pagina di accesso.
-2. Accedi con il nuovo account.
-3. L'account compare nell'elenco. Quello attivo non cambia finché non clicchi sull'altro.
+1. Press **Add account**: your browser opens on the sign-in page.
+2. Sign in with the new account.
+3. The account appears in the list. The active one does not change until you click the other.
 
-Se il browser entra da solo con l'account sbagliato, premi **Copia link** e apri il link in una finestra anonima.
+If the browser signs in to the wrong account by itself, press **Copy link** and open the link in a private window.
 
-In alternativa, copia un `auth.json` che hai già in `.codex/accounts` con il nome che preferisci, per esempio `lavoro.json`. Il pulsante **Apri cartella** ti porta lì.
+You can also copy an `auth.json` you already have into `.codex/accounts` under any name you like, such as `work.json`. The **Open folder** button takes you there.
 
-### Cambiare account
+### Switching accounts
 
-Clicca sulla riga dell'account, poi **riavvia Codex**. Le sessioni già aperte tengono in memoria l'account precedente e vanno chiuse: se una di loro rinnova i token dopo il cambio, la copia salvata di quell'account può smettere di funzionare.
+Click the account's row, then **restart Codex**. Sessions that are already open keep the previous account in memory and need to be closed: if one of them refreshes its tokens after the switch, the saved copy of that account may stop working.
 
-### Rinominare o eliminare
+### Renaming or deleting
 
-Usa i pulsanti sulla riga. Il nome è solo un'etichetta e corrisponde al nome del file. Per eliminare l'account attivo devi prima passare a un altro.
+Use the **Rename** and **Delete** buttons on the row. The name is only a label and matches the file name. To delete the active account, switch to another one first.
 
-## Sicurezza
+## Security
 
-- I file in `.codex/accounts` contengono **token di accesso in chiaro**, come l'`auth.json` di Codex. Chi li ottiene può usare i tuoi account: non condividerli e non metterli in un repository.
-- L'app non si collega a internet. Il login è gestito da `codex login`.
-- Non usare `codex logout` per cambiare account: revoca il login, quindi anche la copia salvata smette di funzionare.
+- The files in `.codex/accounts` contain **access tokens in plain text**, just like Codex's own `auth.json`. Anyone who gets them can use your accounts: do not share them or put them in a repository.
+- The app does not connect to the internet. Signing in is handled by `codex login`.
+- Do not use `codex logout` to switch accounts: it revokes the login, so the saved copy stops working too.
 
-## Come funziona
+## How it works
 
 ```text
 .codex/
-├── auth.json          account attivo, letto da Codex
-├── auth.lock          lock condiviso con Codex
+├── auth.json          active account, read by Codex
+├── auth.lock          lock shared with Codex
 └── accounts/
-    ├── mario@example.com.json
-    └── lavoro.json
+    ├── jane@example.com.json
+    └── work.json
 ```
 
-**Cambio di account.** Codex rinnova periodicamente i token e riscrive `auth.json`, quindi una copia fatta una volta sola prima o poi scade. Per questo, a ogni cambio, l'app:
+**Switching.** Codex refreshes its tokens from time to time and rewrites `auth.json`, so a copy made only once sooner or later expires. That is why, on every switch, the app:
 
-1. prende il lock su `auth.lock`, lo stesso che usa Codex quando scrive le credenziali;
-2. aggiorna la copia dell'account uscente con i token attuali;
-3. controlla che il file dell'account scelto sia valido;
-4. sostituisce `auth.json` in modo atomico, con un file temporaneo e un rename.
+1. takes the lock on `auth.lock`, the same one Codex uses when it writes credentials;
+2. updates the copy of the outgoing account with the current tokens;
+3. checks that the chosen account's file is valid;
+4. replaces `auth.json` atomically, with a temporary file and a rename.
 
-Se un passaggio fallisce, `auth.json` resta com'era.
+If any step fails, `auth.json` stays as it was.
 
-**Riconoscimento degli account.** Due file appartengono allo stesso account se hanno lo stesso utente e lo stesso workspace ChatGPT, anche con token diversi. La stessa email in due workspace conta come due account.
+**Recognising accounts.** Two files belong to the same account if they have the same user and the same ChatGPT workspace, even with different tokens. The same email in two workspaces counts as two accounts.
 
-**Aggiunta di un account.** `codex login` viene eseguito con una `CODEX_HOME` temporanea (`accounts/.login`), eliminata al termine.
+**Adding an account.** `codex login` runs with a temporary `CODEX_HOME` (`accounts/.login`), which is deleted when it finishes.
 
-**Posizione della cartella.** L'app usa la variabile d'ambiente `CODEX_HOME`, se impostata, altrimenti `.codex` nella cartella utente.
+**Folder location.** The app uses the `CODEX_HOME` environment variable if it is set, otherwise `.codex` in your user folder.
 
-## Problemi comuni
+## Troubleshooting
 
-| Problema | Soluzione |
+| Problem | Solution |
 | --- | --- |
-| Codex usa ancora il vecchio account | Chiudi tutte le sessioni di Codex, comprese l'app e l'estensione dell'editor, e riaprile |
-| `Comando "codex" non trovato` | Installa Codex CLI, controlla che `codex --version` funzioni e riavvia l'app |
-| Il login non si completa | Premi **Annulla** e riprova: un altro `codex login` aperto può occupare la porta usata per l'accesso |
-| Un account chiede di nuovo l'accesso | Il suo token è scaduto o è stato revocato: premi **Aggiungi account** e accedi di nuovo, la copia esistente viene aggiornata |
-| I cambi non hanno effetto | Se in `config.toml` c'è `cli_auth_credentials_store = "keyring"` o `"auto"`, Codex può ignorare `auth.json`: imposta `"file"` |
+| Codex still uses the old account | Close every Codex session, including the app and the editor extension, and open them again |
+| `"codex" command not found` | Install Codex CLI, check that `codex --version` works and restart the app |
+| The login does not finish | Press **Cancel** and try again: another open `codex login` may be using the sign-in port |
+| An account asks you to sign in again | Its token has expired or been revoked: press **Add account** and sign in again, and the existing copy is updated |
+| Switching has no effect | If `config.toml` contains `cli_auth_credentials_store = "keyring"` or `"auto"`, Codex may ignore `auth.json`: set it to `"file"` |
 
-## Sviluppo
+## Development
 
 ```sh
-cargo test      # usa cartelle temporanee, non tocca ~/.codex
+cargo test      # uses temporary folders, does not touch ~/.codex
 cargo clippy --all-targets
 cargo fmt
 ```
 
-Per provare l'app senza toccare i tuoi account, avviala con una `CODEX_HOME` di prova (PowerShell):
+To try the app without touching your accounts, start it with a test `CODEX_HOME` (PowerShell):
 
 ```powershell
-$env:CODEX_HOME = "$env:TEMP\codex-prova"
+$env:CODEX_HOME = "$env:TEMP\codex-test"
 cargo run --release
 ```
 
-| File | Contenuto |
+| File | Contents |
 | --- | --- |
-| `src/store.rs` | Archivio degli account, cambio, lock e relativi test |
-| `src/login.rs` | Esecuzione di `codex login` |
-| `src/main.rs` | Interfaccia grafica, con [egui](https://github.com/emilk/egui), e test che simulano i clic |
-| `src/theme.rs` | Colori, font e stile dei pulsanti |
+| `src/store.rs` | Account archive, switching, locking and their tests |
+| `src/login.rs` | Runs `codex login` |
+| `src/main.rs` | Interface, built with [egui](https://github.com/emilk/egui), and tests that simulate clicks |
+| `src/theme.rs` | Colours, fonts and button style |

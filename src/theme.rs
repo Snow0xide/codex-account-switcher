@@ -1,4 +1,4 @@
-//! Aspetto dell'app: fondo nero, pulsanti rettangolari con bordo bianco.
+//! App look: black background, rectangular buttons with a white border.
 
 use eframe::egui::{
     Button, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
@@ -18,7 +18,7 @@ pub const DANGER: Color32 = Color32::from_rgb(255, 92, 92);
 
 pub fn apply(ctx: &Context) {
     ctx.set_theme(Theme::Dark);
-    // Anche la barra del titolo, se Windows è impostato sul tema chiaro.
+    // The title bar too, when Windows is set to the light theme.
     ctx.send_viewport_cmd(ViewportCommand::SetTheme(SystemTheme::Dark));
     install_fonts(ctx);
 
@@ -32,7 +32,7 @@ pub fn apply(ctx: &Context) {
         style.spacing.item_spacing = vec2(10.0, 10.0);
         style.spacing.button_padding = vec2(14.0, 6.0);
         style.spacing.interact_size.y = 32.0;
-        // Il testo delle righe non deve rubare il clic alla riga.
+        // Text inside a row must not steal the click from the row.
         style.interaction.selectable_labels = false;
 
         let visuals = &mut style.visuals;
@@ -48,7 +48,7 @@ pub fn apply(ctx: &Context) {
         visuals.selection.bg_fill = Color32::from_gray(80);
         visuals.selection.stroke = Stroke::new(1.0, TEXT);
 
-        // Bordo bianco a riposo, colori invertiti al passaggio del mouse.
+        // White border at rest, inverted colours on hover.
         let widgets = &mut visuals.widgets;
         for (widget, fill, border, text) in [
             (&mut widgets.noninteractive, SURFACE, LINE, TEXT),
@@ -76,7 +76,7 @@ fn semibold() -> FontFamily {
     FontFamily::Name("semibold".into())
 }
 
-/// Usa Segoe UI se c'è, altrimenti il font incluso in egui.
+/// Uses Segoe UI if present, otherwise the font bundled with egui.
 fn install_fonts(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     let fallback = fonts.families[&FontFamily::Proportional].clone();
@@ -109,7 +109,7 @@ pub fn card(border: Color32, fill: Color32) -> Frame {
         .inner_margin(Margin::symmetric(16, 12))
 }
 
-/// Pulsante principale: pieno a riposo, solo bordo al passaggio del mouse.
+/// Primary button: filled at rest, border only on hover.
 pub fn primary_button(ui: &mut Ui, enabled: bool, text: &str) -> Response {
     ui.scope(|ui| {
         let widgets = &mut ui.visuals_mut().widgets;

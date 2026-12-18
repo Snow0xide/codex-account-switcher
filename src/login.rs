@@ -1,6 +1,6 @@
-//! Login di un nuovo account tramite `codex login`.
+//! Signs in to a new account through `codex login`.
 //!
-//! Gira con una `CODEX_HOME` temporanea, così l'account attivo non viene toccato.
+//! Runs with a temporary `CODEX_HOME`, so the active account is not touched.
 
 use std::{
     fs::{self, File},
@@ -15,14 +15,14 @@ pub struct Login {
 }
 
 impl Login {
-    /// `home` viene ricreata vuota e rimossa quando il valore è distrutto.
+    /// `home` is recreated empty, and removed when the value is dropped.
     pub fn start(home: PathBuf) -> Result<Self, String> {
-        let fail = |e: io::Error| format!("Impossibile preparare il login: {e}");
+        let fail = |e: io::Error| format!("Could not prepare the login: {e}");
         if home.exists() {
             fs::remove_dir_all(&home).map_err(fail)?;
         }
         fs::create_dir_all(&home).map_err(fail)?;
-        // Serve il file `auth.json`, non il portachiavi del sistema.
+        // We need the `auth.json` file, not the system keyring.
         fs::write(
             home.join("config.toml"),
             "cli_auth_credentials_store = \"file\"\n",
@@ -35,21 +35,21 @@ impl Login {
                 let _ = fs::remove_dir_all(&home);
                 Err(match e.kind() {
                     io::ErrorKind::NotFound => {
-                        "Comando \"codex\" non trovato: installa Codex CLI o aggiungilo al PATH"
+                        "\"codex\" command not found: install Codex CLI or add it to PATH"
                             .to_owned()
                     }
-                    _ => format!("Avvio di \"codex login\" fallito: {e}"),
+                    _ => format!("Could not start \"codex login\": {e}"),
                 })
             }
         }
     }
 
-    /// `None` finché il login è in corso, poi il percorso del nuovo `auth.json`.
+    /// `None` while the login is running, then the path of the new `auth.json`.
     pub fn poll(&mut self) -> Option<Result<PathBuf, String>> {
         let status = match self.child.try_wait() {
             Ok(None) => return None,
             Ok(Some(status)) => status,
-            Err(e) => return Some(Err(format!("Login interrotto: {e}"))),
+            Err(e) => return Some(Err(format!("Login interrupted: {e}"))),
         };
         let auth = self.home.join("auth.json");
         Some(if status.success() && auth.exists() {
@@ -58,13 +58,13 @@ impl Login {
             let output = self.output();
             let reason = output.lines().rev().find(|l| !l.trim().is_empty());
             Err(format!(
-                "Login non riuscito: {}",
-                reason.unwrap_or("nessun dettaglio da Codex").trim()
+                "Login failed: {}",
+                reason.unwrap_or("no details from Codex").trim()
             ))
         })
     }
 
-    /// Link da aprire a mano, ad esempio in una finestra anonima.
+    /// Link to open by hand, for example in a private window.
     pub fn url(&self) -> Option<String> {
         find_url(&self.output())
     }
@@ -78,7 +78,7 @@ impl Login {
 impl Drop for Login {
     fn drop(&mut self) {
         if let Ok(None) = self.child.try_wait() {
-            // Con l'installazione npm `codex` è uno script: va chiuso anche il figlio.
+            // With the npm install `codex` is a script: its child must be closed too.
             #[cfg(windows)]
             let _ = quiet(Command::new("taskkill").args([
                 "/T",
@@ -97,7 +97,7 @@ impl Drop for Login {
 }
 
 fn spawn(home: &PathBuf) -> io::Result<Child> {
-    // L'installer ufficiale fornisce un .exe, npm uno script .cmd.
+    // The official installer provides an .exe, npm a .cmd script.
     let programs: &[&str] = if cfg!(windows) {
         &["codex.exe", "codex.cmd"]
     } else {
@@ -118,7 +118,7 @@ fn spawn(home: &PathBuf) -> io::Result<Child> {
     result
 }
 
-/// Evita che un'app senza console ne faccia comparire una per il processo figlio.
+/// Keeps an app without a console from opening one for the child process.
 fn quiet(command: &mut Command) -> &mut Command {
     #[cfg(windows)]
     {
