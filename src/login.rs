@@ -2,10 +2,11 @@
 //!
 //! Runs with a temporary `CODEX_HOME`, so the active account is not touched.
 
+use crate::codex;
 use std::{
     fs::{self, File},
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
 };
 
@@ -33,13 +34,7 @@ impl Login {
             Ok(child) => Ok(Self { child, home }),
             Err(e) => {
                 let _ = fs::remove_dir_all(&home);
-                Err(match e.kind() {
-                    io::ErrorKind::NotFound => {
-                        "\"codex\" command not found: install Codex CLI or add it to PATH"
-                            .to_owned()
-                    }
-                    _ => format!("Could not start \"codex login\": {e}"),
-                })
+                Err(e)
             }
         }
     }
@@ -55,12 +50,7 @@ impl Login {
         Some(if status.success() && auth.exists() {
             Ok(auth)
         } else {
-            let output = self.output();
-            let reason = output.lines().rev().find(|l| !l.trim().is_empty());
-            Err(format!(
-                "Login failed: {}",
-                reason.unwrap_or("no details from Codex").trim()
-            ))
+            Err(format!("Login failed: {}", codex::reason(&self.output())))
         })
     }
 
@@ -80,7 +70,7 @@ impl Drop for Login {
         if let Ok(None) = self.child.try_wait() {
             // With the npm install `codex` is a script: its child must be closed too.
             #[cfg(windows)]
-            let _ = quiet(Command::new("taskkill").args([
+            let _ = codex::quiet(Command::new("taskkill").args([
                 "/T",
                 "/F",
                 "/PID",
@@ -96,36 +86,11 @@ impl Drop for Login {
     }
 }
 
-fn spawn(home: &PathBuf) -> io::Result<Child> {
-    // The official installer provides an .exe, npm a .cmd script.
-    let programs: &[&str] = if cfg!(windows) {
-        &["codex.exe", "codex.cmd"]
-    } else {
-        &["codex"]
-    };
-    let mut result = Err(io::ErrorKind::NotFound.into());
-    for program in programs {
+fn spawn(home: &Path) -> Result<Child, String> {
+    codex::run(home, &["login"], |command| {
         let log = File::create(home.join("login.log"))?;
-        result = quiet(Command::new(program).arg("login").env("CODEX_HOME", home))
-            .stdin(Stdio::null())
-            .stdout(log.try_clone()?)
-            .stderr(log)
-            .spawn();
-        if !matches!(&result, Err(e) if e.kind() == io::ErrorKind::NotFound) {
-            break;
-        }
-    }
-    result
-}
-
-/// Keeps an app without a console from opening one for the child process.
-fn quiet(command: &mut Command) -> &mut Command {
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
-    }
-    command
+        command.stdout(log.try_clone()?).stderr(log).spawn()
+    })
 }
 
 fn find_url(output: &str) -> Option<String> {

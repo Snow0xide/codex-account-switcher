@@ -13,7 +13,7 @@ Codex keeps one login at a time, in the `auth.json` file of the `.codex` folder.
 ## Features
 
 - List of saved accounts, with email, plan and which one is active
-- One-click account switching
+- One-click account switching, for both the Codex app and the CLI
 - Adds accounts through `codex login` without signing out the current one
 - Automatically saves the account you are already signed in to
 - Rename and delete
@@ -22,7 +22,7 @@ Codex keeps one login at a time, in the `auth.json` file of the `.codex` folder.
 ## Requirements
 
 - Windows 10 or 11. The code also covers macOS and Linux, but it has not been tested there.
-- [Codex CLI](https://github.com/openai/codex) in your `PATH`, needed only to add accounts
+- [Codex CLI](https://github.com/openai/codex) in your `PATH`, needed to add accounts and to switch account in the CLI
 - [Rust](https://rustup.rs) 1.96 or later, needed only to build
 
 ## Installation
@@ -55,6 +55,8 @@ You can also copy an `auth.json` you already have into `.codex/accounts` under a
 
 Click the account's row, then **restart Codex**. Sessions that are already open keep the previous account in memory and need to be closed: if one of them refreshes its tokens after the switch, the saved copy of that account may stop working.
 
+Codex CLI sessions share a background server that stays running after you close them and remembers the old account. The app stops it for you, and the next `codex` starts it again with the new account. **Any work still running in the CLI is interrupted**, so let it finish before you switch.
+
 ### Renaming or deleting
 
 Use the **Rename** and **Delete** buttons on the row. The name is only a label and matches the file name. To delete the active account, switch to another one first.
@@ -78,12 +80,13 @@ Use the **Rename** and **Delete** buttons on the row. The name is only a label a
 
 **Switching.** Codex refreshes its tokens from time to time and rewrites `auth.json`, so a copy made only once sooner or later expires. That is why, on every switch, the app:
 
-1. takes the lock on `auth.lock`, the same one Codex uses when it writes credentials;
-2. updates the copy of the outgoing account with the current tokens;
-3. checks that the chosen account's file is valid;
-4. replaces `auth.json` atomically, with a temporary file and a rename.
+1. stops the CLI's background server, if there is one, with `codex app-server daemon stop`;
+2. takes the lock on `auth.lock`, the same one Codex uses when it writes credentials;
+3. updates the copy of the outgoing account with the current tokens;
+4. checks that the chosen account's file is valid;
+5. replaces `auth.json` atomically, with a temporary file and a rename.
 
-If any step fails, `auth.json` stays as it was.
+If the server cannot be stopped, the app switches account anyway and warns you. If any other step fails, `auth.json` stays as it was.
 
 **Recognising accounts.** Two files belong to the same account if they have the same user and the same ChatGPT workspace, even with different tokens. The same email in two workspaces counts as two accounts.
 
@@ -96,6 +99,7 @@ If any step fails, `auth.json` stays as it was.
 | Problem | Solution |
 | --- | --- |
 | Codex still uses the old account | Close every Codex session, including the app and the editor extension, and open them again |
+| The app says Codex CLI may still use the previous account | Run `codex app-server daemon stop` in a terminal, then open `codex` again |
 | `"codex" command not found` | Install Codex CLI, check that `codex --version` works and restart the app |
 | The login does not finish | Press **Cancel** and try again: another open `codex login` may be using the sign-in port |
 | An account asks you to sign in again | Its token has expired or been revoked: press **Add account** and sign in again, and the existing copy is updated |
@@ -119,6 +123,7 @@ cargo run --release
 | File | Contents |
 | --- | --- |
 | `src/store.rs` | Account archive, switching, locking and their tests |
-| `src/login.rs` | Runs `codex login` |
+| `src/codex.rs` | Runs the `codex` command and stops its background server |
+| `src/login.rs` | Signs in through `codex login` |
 | `src/main.rs` | Interface, built with [egui](https://github.com/emilk/egui), and tests that simulate clicks |
 | `src/theme.rs` | Colours, fonts and button style |

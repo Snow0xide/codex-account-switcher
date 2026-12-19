@@ -111,6 +111,7 @@ pub struct Account {
     pub error: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct Store {
     home: PathBuf,
 }
@@ -132,6 +133,10 @@ impl Store {
         fs::create_dir_all(store.accounts_dir())
             .map_err(|e| format!("Could not create {}: {e}", store.accounts_dir().display()))?;
         Ok(store)
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.home
     }
 
     pub fn accounts_dir(&self) -> PathBuf {

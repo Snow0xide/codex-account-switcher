@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod codex;
 mod login;
 mod store;
 mod theme;
@@ -9,7 +10,11 @@ use eframe::egui::{
     RichText, ScrollArea, Sense, TextEdit, Ui, UiBuilder, ViewportBuilder,
 };
 use login::Login;
-use std::{process::Command, time::Duration};
+use std::{
+    process::Command,
+    thread::{self, JoinHandle},
+    time::Duration,
+};
 use store::{Account, Store};
 
 const ROW_HEIGHT: f32 = 46.0;
@@ -53,6 +58,8 @@ struct App {
     status: Result<String, String>,
     dialog: Option<Dialog>,
     login: Option<Login>,
+    /// Account switch in progress: stopping the Codex server can take a while.
+    switch: Option<JoinHandle<Result<String, String>>>,
     focused: bool,
 }
 
@@ -64,6 +71,7 @@ impl App {
             status: Ok(String::new()),
             dialog: None,
             login: None,
+            switch: None,
             focused: true,
         };
         app.status = app.reload().map(|()| String::new());
@@ -79,9 +87,12 @@ impl App {
 
     fn run(&mut self, action: Action) {
         let result = match action {
-            Action::Activate(name) => self.store.activate(&name).map(|()| {
-                format!("\"{name}\" is active. Restart Codex: sessions that are already open still use the previous account.")
-            }),
+            Action::Activate(name) => {
+                self.status = Ok(format!("Switching to \"{name}\"..."));
+                let store = self.store.clone();
+                self.switch = Some(thread::spawn(move || switch(&store, &name)));
+                return;
+            }
             Action::Rename(old, new) => self
                 .store
                 .rename(&old, &new)
@@ -106,6 +117,18 @@ impl App {
         self.status = result.and_then(|message| self.reload().map(|()| message));
     }
 
+    fn poll_switch(&mut self, ctx: &egui::Context) {
+        if let Some(switch) = self.switch.take_if(|s| s.is_finished()) {
+            let result = switch
+                .join()
+                .unwrap_or_else(|_| Err("The switch stopped unexpectedly".to_owned()));
+            let reloaded = self.reload();
+            self.status = result.and_then(|message| reloaded.map(|()| message));
+        } else if self.switch.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
     fn poll_login(&mut self, ctx: &egui::Context) {
         let Some(login) = &mut self.login else {
             return;
@@ -115,12 +138,21 @@ impl App {
             Some(result) => {
                 let imported = result.and_then(|auth| self.store.import(&auth));
                 self.login = None;
-                let reloaded = self.reload();
-                self.status = imported.and_then(|name| {
-                    reloaded.map(|()| format!("\"{name}\" added: click it to use it"))
-                });
+                self.login_done(imported);
             }
         }
+    }
+
+    fn login_done(&mut self, imported: Result<String, String>) {
+        let reloaded = self.reload();
+        if let Ok(name) = &imported
+            && self.accounts.iter().any(|a| a.active && a.name == *name)
+        {
+            // New tokens for the account in use: Codex has to load them.
+            return self.run(Action::Activate(name.clone()));
+        }
+        self.status = imported
+            .and_then(|name| reloaded.map(|()| format!("\"{name}\" added: click it to use it")));
     }
 
     fn header(&self, ui: &mut Ui, action: &mut Option<Action>) {
@@ -249,12 +281,16 @@ impl App {
         if focused
             && !self.focused
             && self.login.is_none()
+            && self.switch.is_none()
             && let Err(error) = self.reload()
         {
             self.status = Err(error);
         }
         self.focused = focused;
-        self.poll_login(&ctx);
+        self.poll_switch(&ctx);
+        if self.switch.is_none() {
+            self.poll_login(&ctx);
+        }
 
         let mut action = None;
         let (message, color) = match &self.status {
@@ -272,6 +308,9 @@ impl App {
         CentralPanel::default()
             .frame(panel.inner_margin(Margin::same(24)))
             .show(ui, |ui| {
+                if self.switch.is_some() {
+                    ui.disable();
+                }
                 self.header(ui, &mut action);
                 self.login_banner(ui, &mut action);
                 ui.add_space(6.0);
@@ -291,6 +330,21 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
+    }
+}
+
+/// Makes the account active for the Codex app and for the CLI.
+fn switch(store: &Store, name: &str) -> Result<String, String> {
+    // Stopped first, so it cannot write the old account's tokens over the new ones.
+    let stopped = codex::stop_daemon(store.home());
+    store.activate(name)?;
+    match stopped {
+        Ok(()) => Ok(format!(
+            "\"{name}\" is active. Restart Codex: sessions that are already open still use the previous account."
+        )),
+        Err(error) => Err(format!(
+            "\"{name}\" is active, but Codex CLI may still use the previous account. {error}"
+        )),
     }
 }
 
@@ -442,7 +496,9 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let output = self.ctx.run_ui(input, |ui| self.app.show(ui));
+            let mut output = self.ctx.run_ui(input, |ui| self.app.show(ui));
+            // Nothing is painted: egui wants unused textures dropped explicitly.
+            output.textures_delta.clear();
             self.texts.clear();
             for shape in output.shapes {
                 collect_texts(&shape.shape, &mut self.texts);
@@ -450,6 +506,10 @@ mod tests {
         }
 
         fn settle(&mut self) {
+            while self.app.switch.is_some() {
+                self.frame(Vec::new());
+                thread::sleep(Duration::from_millis(5));
+            }
             for _ in 0..5 {
                 self.frame(Vec::new());
             }
@@ -512,6 +572,43 @@ mod tests {
         ui.click("beta", 0);
         assert!(ui.active().contains("beta"));
         assert!(ui.shows("Restart Codex"));
+    }
+
+    #[test]
+    fn nothing_can_be_clicked_during_a_switch() {
+        let mut ui = Harness::new();
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        ui.app.switch = Some(thread::spawn(move || {
+            let _ = wait.recv();
+            Ok("switched".to_owned())
+        }));
+        ui.frame(Vec::new());
+        let beta = ui.texts.iter().find(|(t, _)| t == "beta").unwrap().1;
+        let button = |pressed| Event::PointerButton {
+            pos: beta.center(),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        ui.frame(vec![Event::PointerMoved(beta.center()), button(true)]);
+        ui.frame(vec![button(false)]);
+        assert!(ui.app.switch.is_some());
+
+        drop(done);
+        ui.settle();
+        assert!(ui.shows("switched") && ui.active().contains("gamma"));
+    }
+
+    #[test]
+    fn only_a_login_to_the_active_account_restarts_codex() {
+        let mut ui = Harness::new();
+        ui.app.login_done(Ok("beta".to_owned()));
+        ui.settle();
+        assert!(ui.shows("click it to use it") && ui.active().contains("gamma"));
+
+        ui.app.login_done(Ok("gamma".to_owned()));
+        ui.settle();
+        assert!(ui.shows("Restart Codex") && ui.active().contains("gamma"));
     }
 
     #[test]
